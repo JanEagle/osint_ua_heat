@@ -1,7 +1,10 @@
-# Thermal Anomaly Monitor: Zakarpattia / Hungary–Ukraine border
+# Thermal Anomaly Monitor: Ukraine and western Russia
 
 A study tool that collects NASA FIRMS satellite heat spots (VIIRS 375 m and MODIS 1 km) for
-a bounding box. It ranks each spot by how unusual it is and shows them on a map, with
+a bounding box (default: Ukraine plus western Russia up to Moscow and Sarov,
+`22.1,44.3,45.0,57.0`). Named regions (Ukraine, HU–UA border, Moscow, Sarov) are in
+`REGIONS` in `app/config.py`: they fill the map's *Zoom to* list and the chart's region list.
+Air-raid alert scoring only exists inside Ukraine; events elsewhere are scored without it. It ranks each spot by how unusual it is and shows them on a map, with
 links to satellite imagery for checking.
 
 > A high score marks a **thermal anomaly** that deserves a closer look. It is **not** evidence
@@ -54,6 +57,22 @@ Notes:
 - The worker can also run from your PC against Neon: put `DATABASE_URL` in `.env` and
   run `python -m app.worker all`.
 - Without `DATABASE_URL` everything uses the local SQLite file as before.
+- Size: a 30-min poll rebuilds only events of the last 3 days and refreshes only today's
+  chart counts; the daily history run rebuilds everything and prunes data the app no
+  longer needs (raw detections > 130 days, baseline days the chart window has passed,
+  alerts > 120 days). This keeps Neon well inside its free tier.
+
+### Backups
+
+```powershell
+python -m app.backup export                       # whole database -> backups\<db>-<time>.db
+python -m app.backup restore backups\neon-....db  # replaces ALL data in the current database
+```
+
+A backup is a normal SQLite file with the app's schema (`backups/` is not committed).
+With `DATABASE_URL` in `.env` it backs up / restores Neon, otherwise the local file.
+The code of each working version is kept as a git tag (e.g. `v1-ukraine`):
+`git checkout v1-ukraine` to look at it, or redeploy that tag on Vercel.
 
 ## Scoring (`app/scoring.py`)
 
@@ -129,7 +148,7 @@ it by hand:
 python -m app.history
 ```
 
-Switch the chart between the **HU–UA border** and the **whole monitored area**, and between
+Switch the chart between the named regions (Ukraine, HU–UA border, Moscow, Sarov, whole area), and between
 30, 60 or 90 days (`HISTORY_DAYS` sets how far the download reaches). *Show as table*
 lists the daily numbers.
 

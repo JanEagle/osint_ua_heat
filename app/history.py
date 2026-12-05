@@ -158,6 +158,39 @@ def fetch_baseline(lo: date, hi: date, progress) -> int:
     return total
 
 
+def prune() -> dict:
+    """Delete data no longer needed, so the database stays small (Neon free tier: 0.5 GB).
+
+    * detections older than events + persistence window need (130 days)
+    * baseline rows of download windows that no longer overlap the chart's dates in
+      any baseline year (the window moves daily; next year it is downloaded again).
+      Static-source rows (type 2/3) are kept: they mark gas flares and industry.
+    """
+    lo, _, end = chart_range(config.HISTORY_DAYS)
+    keep_det = (datetime.now(timezone.utc) - timedelta(days=130))
+    needed = [(shift_year(lo, y) - timedelta(days=WINDOW - 1), shift_year(end, y)) for y in config.BASELINE_YEARS]
+    out = {}
+    with db.connect() as c:
+        out["detections"] = c.execute("DELETE FROM detections WHERE acq_dt < ?", (keep_det.isoformat(),)).rowcount
+        old_now = [r["key"] for r in c.execute("SELECT key FROM fetch_log WHERE key NOT LIKE ?", (f"{BASE_SOURCE}|%",))
+                   if date.fromisoformat(r["key"].rsplit("|", 1)[1]) < keep_det.date() - timedelta(days=WINDOW)]
+        drop, ranges = [], []
+        for r in c.execute("SELECT key FROM fetch_log WHERE key LIKE ?", (f"{BASE_SOURCE}|%",)):
+            s0 = date.fromisoformat(r["key"].rsplit("|", 1)[1])
+            if not any(s0 <= b and s0 + timedelta(days=WINDOW - 1) >= a for a, b in needed):
+                drop.append(r["key"])
+                ranges.append((s0.isoformat(), (s0 + timedelta(days=WINDOW - 1)).isoformat()))
+        n = 0
+        for a, b in sorted(set(ranges)):
+            n += c.execute("DELETE FROM baseline_detections WHERE acq_date BETWEEN ? AND ? "
+                           "AND type NOT IN ('2', '3')", (a, b)).rowcount
+        out["baseline_rows"] = n
+        c.executemany("DELETE FROM fetch_log WHERE key = ?", [(k,) for k in drop + old_now])
+        out["log_keys"] = len(drop) + len(old_now)
+    log.info("Pruned: %s", out)
+    return out
+
+
 def update_static_sources():
     """Archive rows of type 2 (static land source) and 3 (offshore) -> static_sources (~1 km cells)."""
     with db.connect() as c:
@@ -185,6 +218,8 @@ def run(days: int | None = None) -> dict:
         scoring.rescore(days + SMOOTH)
         events.build()
         compute_daily_counts()
+        progress("pruning old data")
+        prune()
         done = datetime.now(timezone.utc).isoformat(timespec="minutes")
         progress(f"ready (updated {done})")
         result = {"ok": True, "new_recent": new_now, "baseline_rows": new_base, "static_cells": n_static}
@@ -201,11 +236,12 @@ def _in(box, lat, lon):
     return s <= lat <= n and w <= lon <= e
 
 
-def compute_daily_counts() -> int:
+def compute_daily_counts(baseline: bool = True) -> int:
     """Precompute daily counts per region into daily_counts (read by the chart API).
 
     'now' rows are keyed by their own date; baseline-year rows are keyed by the matching
     date in the current period, so the API can line them up without date arithmetic.
+    baseline=False only refreshes 'now' (the baseline changes only in the daily run).
     """
     lo, _, end = chart_range(config.HISTORY_DAYS)
     out = []
@@ -224,7 +260,7 @@ def compute_daily_counts() -> int:
         logged = {r["key"].rsplit("|", 1)[1] for r in c.execute(
             "SELECT key FROM fetch_log WHERE key LIKE ?", (f"{BASE_SOURCE}|{_bbox()}|%",))}
         base_rows, base_back = {}, {}
-        for year in config.BASELINE_YEARS:
+        for year in (config.BASELINE_YEARS if baseline else ()):
             blo, bhi = shift_year(lo, year), shift_year(end, year)
             starts = [date.fromisoformat(s) for s in logged]
             back = {}  # baseline-year date -> current date, only for downloaded days
@@ -249,7 +285,7 @@ def compute_daily_counts() -> int:
                     day = (lo + timedelta(days=k)).isoformat()
                     if covered is None or day in covered:   # no row = not downloaded
                         out.append((region, name, day, cnt.get(day, 0)))
-        c.execute("DELETE FROM daily_counts")
+        c.execute("DELETE FROM daily_counts" if baseline else "DELETE FROM daily_counts WHERE series = 'now'")
         c.executemany("INSERT INTO daily_counts(region, series, date, count) VALUES (?, ?, ?, ?)", out)
     return len(out)
 

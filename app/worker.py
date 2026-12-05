@@ -21,11 +21,13 @@ def poll(days: int = 1) -> dict:
     try:
         result = firms.ingest(days)
         n = scoring.rescore()
-        need = events.build()
+        # a normal poll only touches recent events; a backfill rebuilds them all
+        recent = 3 if days <= 2 else None
+        need = events.build(recent)
         looked_up = context.enrich(need)
         if looked_up:
-            events.build()
-        history.compute_daily_counts()
+            events.build(recent)
+        history.compute_daily_counts(baseline=False)
         log.info("Poll done: %s; rescored %d; OSM lookups %d", result, n, looked_up)
         db.set_meta("last_poll", now)
         db.set_meta("last_result", str(result))

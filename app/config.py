@@ -10,8 +10,9 @@ load_dotenv(ROOT / ".env")
 # Free key: https://firms.modaps.eosdis.nasa.gov/api/map_key/
 FIRMS_MAP_KEY = os.getenv("FIRMS_MAP_KEY", "").strip()
 
-# west,south,east,north  — default: all of Ukraine (the HU–UA border is a named region below)
-BBOX = tuple(float(x) for x in os.getenv("BBOX", "22.1,44.3,40.3,52.4").split(","))
+# west,south,east,north  — default: Ukraine + western Russia up to Moscow and Sarov
+# (smaller named regions are defined below)
+BBOX = tuple(float(x) for x in os.getenv("BBOX", "22.1,44.3,45.0,57.0").split(","))
 
 # Postgres connection (Neon / Vercel Postgres). Empty = local SQLite file.
 DATABASE_URL = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip()
@@ -49,10 +50,21 @@ CONTEXT_MAX_PER_POLL = int(os.getenv("CONTEXT_MAX_PER_POLL", "25"))
 BASELINE_YEARS = [int(y) for y in os.getenv("BASELINE_YEARS", "2015,2016,2017,2018,2019,2020,2021").split(",")]
 HISTORY_DAYS = int(os.getenv("HISTORY_DAYS", "90"))  # also the chart's longest range
 
-# Named regions for the chart (west,south,east,north). "area" is always the full BBOX.
+# Named regions for the map's zoom list and the chart (west,south,east,north).
+# "area" is always the full BBOX. Boxes, not borders: edges of neighbours are included.
 REGIONS = {
     "area": BBOX,
-    "border": (22.1, 47.8, 24.7, 49.1),   # Zakarpattia / Hungarian border
+    "ukraine": (22.1, 44.3, 40.3, 52.4),
+    "border": (22.1, 47.8, 24.7, 49.1),    # Zakarpattia / Hungarian border
+    "moscow": (35.1, 54.2, 40.2, 56.97),   # Moscow city + Moscow oblast
+    "sarov": (42.8, 54.7, 43.8, 55.2),     # ~30 km around Sarov
+}
+REGION_LABELS = {
+    "area": "Whole monitored area",
+    "ukraine": "Ukraine (box)",
+    "border": "HU–UA border (Zakarpattia)",
+    "moscow": "Moscow + Moscow oblast",
+    "sarov": "Sarov (~30 km)",
 }
 
 # Grid size (degrees) used for the historical baseline

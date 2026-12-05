@@ -10,11 +10,10 @@
 <body>
   <aside id="panel">
     <h1>Thermal Anomaly Monitor</h1>
-    <p class="sub">Ukraine · focus: Zakarpattia / HU–UA border · NASA FIRMS · study use</p>
-    <div class="btnrow">
-      <button id="borderBtn" class="secondary">Zoom to HU–UA border</button>
-      <button id="allBtn" class="secondary">Whole area</button>
-    </div>
+    <p class="sub">Ukraine + western Russia · NASA FIRMS · study use</p>
+    <label>Zoom to
+      <select id="zoomRegion"></select>
+    </label>
 
     <label>Time window: <b id="hoursLabel">72 h</b>
       <input id="hours" type="range" min="6" max="240" step="6" value="72">
@@ -67,10 +66,7 @@
     <section class="viz-root">
       <h2>Daily fires vs pre-war normal</h2>
       <div class="btnrow">
-        <select id="exRegion">
-          <option value="border">HU–UA border (Zakarpattia)</option>
-          <option value="area" selected>Whole monitored area</option>
-        </select>
+        <select id="exRegion"></select>
         <select id="exDays">
           <option value="30">30 days</option>
           <option value="60" selected>60 days</option>
@@ -94,6 +90,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
   <script src="/static/dnb_lut.js?v=1"></script>
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

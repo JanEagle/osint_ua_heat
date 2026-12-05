@@ -61,28 +61,45 @@ def _cluster(dets, times):
     return list(groups.values())
 
 
-def build() -> list[dict]:
-    """Rebuild events for the last EVENT_DAYS. Returns events that still need an OSM lookup.
+def build(recent_days: float | None = None) -> list[dict]:
+    """Rebuild events. Returns events that still need an OSM lookup.
 
-    Reads everything it needs in one go and writes in batches, so it stays fast
-    against a remote database.
+    Full rebuild (recent_days=None): all events of the last EVENT_DAYS, renumbered.
+    Partial (e.g. recent_days=3, used by the 30-min poll): only events that ended in the
+    last `recent_days` plus detections without an event; older events stay as they are.
+    This keeps each poll small against a remote database. Safe as long as a poll only
+    adds detections newer than (recent_days - 1) days, so no new detection can join an
+    older event (events chain detections at most EPS_H = 24 h apart).
     """
     now = datetime.now(timezone.utc)
     ev_from = (now - timedelta(days=EVENT_DAYS)).isoformat()
-    ctx_from = (now - timedelta(days=EVENT_DAYS + PERSIST_WINDOW_DAYS)).isoformat()
+    cutoff = (now - timedelta(days=recent_days)).isoformat() if recent_days else None
     with db.connect() as c:
-        rows = [dict(r) for r in c.execute(
-            "SELECT id, latitude, longitude, acq_dt, acq_date, frp, daynight, source, score, reasons "
-            "FROM detections WHERE acq_dt >= ? ORDER BY acq_dt", (ctx_from,))]
+        if cutoff:
+            dets = [dict(r) for r in c.execute(
+                "SELECT id, latitude, longitude, acq_dt, acq_date, frp, daynight, source, score, reasons "
+                "FROM detections WHERE acq_dt >= ? AND (event_id IS NULL OR event_id IN "
+                "(SELECT id FROM events WHERE end_dt >= ?)) ORDER BY acq_dt", (ev_from, cutoff))]
+            first = min((d["acq_dt"] for d in dets), default=cutoff)
+        else:
+            dets = [dict(r) for r in c.execute(
+                "SELECT id, latitude, longitude, acq_dt, acq_date, frp, daynight, source, score, reasons "
+                "FROM detections WHERE acq_dt >= ? ORDER BY acq_dt", (ev_from,))]
+            first = ev_from
+        # light rows for the persistence check (30 days before the earliest detection)
+        first_dt = datetime.fromisoformat(first)
+        hist = c.execute("SELECT latitude, longitude, acq_date FROM detections WHERE acq_dt >= ?",
+                         ((first_dt - timedelta(days=PERSIST_WINDOW_DAYS + 1)).isoformat(),)).fetchall()
         static = {r["cell"] for r in c.execute("SELECT DISTINCT cell FROM static_sources")}
         cache = {r["key"]: json.loads(r["data"]) for r in c.execute("SELECT key, data FROM context_cache")}
-        alert_index = alerts.load(c, (now - timedelta(days=EVENT_DAYS + 2)).isoformat())
+        alert_index = alerts.load(c, (first_dt - timedelta(days=2)).isoformat())
+        next_id = 1
+        if cutoff:
+            next_id = (c.execute("SELECT MAX(id) FROM events WHERE end_dt < ?", (cutoff,)).fetchone()[0] or 0) + 1
 
-    # older detections only count towards persistence; events are built from the window
     days_by_cell = defaultdict(set)
-    for d in rows:
-        days_by_cell[db.fine_cell(d["latitude"], d["longitude"])].add(d["acq_date"])
-    dets = [d for d in rows if d["acq_dt"] >= ev_from]
+    for r in hist:
+        days_by_cell[db.fine_cell(r["latitude"], r["longitude"])].add(r["acq_date"])
     times = [datetime.fromisoformat(d["acq_dt"]) for d in dets]
 
     events, membership, need_context = [], [], []
@@ -152,12 +169,15 @@ def build() -> list[dict]:
     cols = ("id", "latitude", "longitude", "start_dt", "end_dt", "n_detections", "n_passes", "sensors",
             "peak_frp", "total_frp", "night", "persist_days", "score", "reasons", "context", "oblast", "alert")
     ev_rows, links = [], []
-    for new_id, k in enumerate(order, start=1):
+    for new_id, k in enumerate(order, start=next_id):
         ev = events[k] | {"id": new_id}
         ev_rows.append(tuple(ev[col] for col in cols))
         links += [(new_id, did) for did in membership[k]]
     with db.connect() as c:
-        c.execute("DELETE FROM events")
+        if cutoff:
+            c.execute("DELETE FROM events WHERE end_dt >= ? OR end_dt < ?", (cutoff, ev_from))
+        else:
+            c.execute("DELETE FROM events")
         c.executemany(f"INSERT INTO events ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", ev_rows)
         c.executemany("UPDATE detections SET event_id = ? WHERE id = ?", links)
     return need_context

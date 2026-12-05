@@ -143,6 +143,7 @@ def status():
         "static_source_cells": n_static,
         "osm_context_cached": n_ctx,
         "regions": config.REGIONS,
+        "region_labels": config.REGION_LABELS,
         "alerts_rows": meta.get("alerts_rows"),
         "alerts_latest": meta.get("alerts_latest"),
         **meta,

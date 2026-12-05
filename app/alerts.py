@@ -27,7 +27,7 @@ URL = ("https://raw.githubusercontent.com/Vadimkin/ukrainian-air-raid-sirens-dat
        "main/datasets/official_data_en.csv")
 BOUNDARIES = Path(__file__).parent / "data" / "ukraine_raions.geojson"
 LEAD_MIN = 60   # an alert that ended up to 60 min before the first detection still counts
-KEEP_DAYS = 400  # only recent alerts are stored (events cover at most 90 days)
+KEEP_DAYS = 120  # only recent alerts are stored (events cover at most 90 days)
 # Alerts longer than this are ignored: the dataset has "stuck" alerts that were never closed
 # (e.g. 11 days in one raion while neighbours ended after 49 min), and near-permanent
 # front-line alerts carry no information about a specific fire either.

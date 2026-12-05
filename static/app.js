@@ -296,6 +296,14 @@ async function load() {
 
 async function loadStatus() {
   const s = await (await fetch("/api/status")).json();
+  if (!window._regions) {
+    window._regions = s.regions;
+    for (const id of ["zoomRegion", "exRegion"]) {
+      $(id).innerHTML = Object.keys(s.regions).map((k) =>
+        `<option value="${k}">${s.region_labels?.[k] ?? k}</option>`).join("");
+    }
+    $("exRegion").value = "ukraine" in s.regions ? "ukraine" : "area";
+  }
   if (!window._bbox) {
     const [w, so, e, n] = s.bbox;
     window._bbox = L.rectangle([[so, w], [n, e]], { color: "#3b82f6", weight: 1, fill: false, dashArray: "4" }).addTo(map);
@@ -345,8 +353,10 @@ map.on("click", (e) => {
 $("showDets").onchange = (e) => {
   if (e.target.checked) detLayer.addTo(map); else map.removeLayer(detLayer);
 };
-$("borderBtn").onclick = () => map.fitBounds([[47.8, 22.1], [49.1, 24.7]]);
-$("allBtn").onclick = () => window._bbox && map.fitBounds(window._bbox.getBounds());
+$("zoomRegion").onchange = () => {
+  const b = window._regions?.[$("zoomRegion").value];
+  if (b) map.fitBounds([[b[1], b[0]], [b[3], b[2]]]);
+};
 $("pollBtn").onclick = async () => {
   $("pollBtn").disabled = true;
   try {
@@ -431,6 +441,5 @@ async function loadExcess() {
 $("exRegion").onchange = loadExcess;
 $("exDays").onchange = loadExcess;
 
-load();
-loadExcess();
+load().then(loadExcess);   // region list comes from /api/status (called by load)
 setInterval(() => { load(); loadExcess(); }, 5 * 60 * 1000);
