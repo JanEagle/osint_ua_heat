@@ -4,6 +4,7 @@ The score is NOT a probability of a strike. It ranks thermal anomalies that are
 worth a closer look (imagery check, cross-reference with reports). Higher = more
 unusual. Reasons are stored so every score can be explained.
 """
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from . import db
@@ -58,31 +59,48 @@ def _score(det, neighbours: int, baseline_count: int | None, has_baseline: bool)
 
 
 def rescore(days: int = RESCORE_DAYS):
-    """Recompute scores for recent detections (neighbours change as data arrives)."""
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    """Recompute scores for recent detections (neighbours change as data arrives).
+
+    Everything is computed in memory (one read, one batched write), so it stays fast
+    against a remote database. Only rows whose score or reasons changed are written.
+    """
+    since_dt = datetime.now(timezone.utc) - timedelta(days=days)
+    since = since_dt.isoformat()
+    context_from = (since_dt - timedelta(hours=REPEAT_WINDOW_H)).isoformat()
     with db.connect() as c:
-        dets = c.execute("SELECT * FROM detections WHERE acq_dt >= ?", (since,)).fetchall()
-        has_baseline = c.execute("SELECT 1 FROM baseline LIMIT 1").fetchone() is not None
-        updates = []
-        for d in dets:
-            t = datetime.fromisoformat(d["acq_dt"])
-            lo = (t - timedelta(hours=REPEAT_WINDOW_H)).isoformat()
-            hi = (t + timedelta(hours=REPEAT_WINDOW_H)).isoformat()
-            neighbours = c.execute(
-                """SELECT COUNT(DISTINCT acq_dt) FROM detections
-                   WHERE id != ? AND acq_dt != ? AND acq_dt BETWEEN ? AND ?
-                   AND ABS(latitude - ?) <= ? AND ABS(longitude - ?) <= ?""",
-                (d["id"], d["acq_dt"], lo, hi,
-                 d["latitude"], REPEAT_RADIUS_DEG, d["longitude"], REPEAT_RADIUS_DEG),
-            ).fetchone()[0]
-            b = None
-            if has_baseline:
-                row = c.execute(
-                    "SELECT count FROM baseline WHERE cell = ? AND month = ?",
-                    (db.cell_id(d["latitude"], d["longitude"]), t.month),
-                ).fetchone()
-                b = row["count"] if row else 0
-            s, r = _score(d, neighbours, b, has_baseline)
+        rows = [dict(zip(r.keys(), r)) for r in c.execute(
+            "SELECT id, acq_dt, latitude, longitude, daynight, frp, confidence, score, reasons "
+            "FROM detections WHERE acq_dt >= ?", (context_from,))]
+        baseline = {(r["cell"], r["month"]): r["count"]
+                    for r in c.execute("SELECT cell, month, count FROM baseline")}
+    has_baseline = bool(baseline)
+
+    grid = defaultdict(list)
+    times = {}
+    for d in rows:
+        times[d["id"]] = datetime.fromisoformat(d["acq_dt"])
+        grid[db.fine_cell(d["latitude"], d["longitude"])].append(d)
+
+    window = timedelta(hours=REPEAT_WINDOW_H)
+    updates, n = [], 0
+    for d in rows:
+        if d["acq_dt"] < since:
+            continue  # only loaded as neighbour context
+        n += 1
+        t = times[d["id"]]
+        passes = set()
+        for nb in db.around(db.fine_cell(d["latitude"], d["longitude"])):
+            for o in grid.get(nb, ()):
+                if (o["acq_dt"] != d["acq_dt"]
+                        and abs(o["latitude"] - d["latitude"]) <= REPEAT_RADIUS_DEG
+                        and abs(o["longitude"] - d["longitude"]) <= REPEAT_RADIUS_DEG
+                        and abs(times[o["id"]] - t) <= window):
+                    passes.add(o["acq_dt"])
+        b = baseline.get((db.cell_id(d["latitude"], d["longitude"]), t.month), 0) if has_baseline else None
+        s, r = _score(d, len(passes), b, has_baseline)
+        if s != d["score"] or r != d["reasons"]:
             updates.append((s, r, d["id"]))
-        c.executemany("UPDATE detections SET score = ?, reasons = ? WHERE id = ?", updates)
-    return len(updates)
+    if updates:
+        with db.connect() as c:
+            c.executemany("UPDATE detections SET score = ?, reasons = ? WHERE id = ?", updates)
+    return n

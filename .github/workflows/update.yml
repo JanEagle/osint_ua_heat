@@ -1,0 +1,48 @@
+# Fetches data into the Postgres database that the Vercel site reads.
+# Needs repository secrets FIRMS_MAP_KEY and DATABASE_URL
+# (Settings -> Secrets and variables -> Actions).
+name: Update data
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # FIRMS poll, every 30 min
+    - cron: "20 */6 * * *"   # air-raid alerts
+    - cron: "45 3 * * *"     # baseline + history for the chart
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Job to run"
+        type: choice
+        options: [all, poll, history, alerts]
+        default: all
+
+# one run at a time; a late run waits instead of overlapping
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Pick job
+        id: pick
+        run: |
+          case "${{ github.event.schedule }}" in
+            "20 */6 * * *") echo "job=alerts" >> "$GITHUB_OUTPUT" ;;
+            "45 3 * * *")   echo "job=history" >> "$GITHUB_OUTPUT" ;;
+            "")             echo "job=${{ inputs.job }}" >> "$GITHUB_OUTPUT" ;;
+            *)              echo "job=poll" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - name: Run worker
+        env:
+          FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m app.worker "${{ steps.pick.outputs.job }}"

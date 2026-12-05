@@ -12,7 +12,8 @@ import csv
 import io
 import json
 import logging
-from datetime import datetime, timedelta
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,6 +27,7 @@ URL = ("https://raw.githubusercontent.com/Vadimkin/ukrainian-air-raid-sirens-dat
        "main/datasets/official_data_en.csv")
 BOUNDARIES = Path(__file__).parent / "data" / "ukraine_raions.geojson"
 LEAD_MIN = 60   # an alert that ended up to 60 min before the first detection still counts
+KEEP_DAYS = 400  # only recent alerts are stored (events cover at most 90 days)
 # Alerts longer than this are ignored: the dataset has "stuck" alerts that were never closed
 # (e.g. 11 days in one raion while neighbours ended after 49 min), and near-permanent
 # front-line alerts carry no information about a specific fire either.
@@ -100,12 +102,14 @@ def update() -> dict:
     if r.status_code == 304:
         return {"ok": True, "changed": False}
     r.raise_for_status()
+    keep_from = (datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)).isoformat()
     rows = []
     for a in csv.DictReader(io.StringIO(r.content.decode("utf-8"))):
-        if not a.get("started_at"):
+        started = _iso(a.get("started_at", ""))
+        if not started or started < keep_from:
             continue
         rows.append((a["oblast"], a.get("raion") or None, a.get("hromada") or None, a.get("level"),
-                     _iso(a["started_at"]), _iso(a.get("finished_at", "")) or None, a.get("alert_level") or None))
+                     started, _iso(a.get("finished_at", "")) or None, a.get("alert_level") or None))
     with db.connect() as c:
         c.execute("DELETE FROM alerts")
         c.executemany("INSERT INTO alerts(oblast, raion, hromada, level, started_at, finished_at, alert_level) "
@@ -117,7 +121,17 @@ def update() -> dict:
     return {"ok": True, "changed": True, "rows": len(rows)}
 
 
-def match(c, lat: float, lon: float, pass_times: list[str]) -> dict:
+def load(c, since_iso: str) -> dict[str, list[dict]]:
+    """All alerts that were still running at or after `since_iso`, grouped by oblast."""
+    index = defaultdict(list)
+    for r in c.execute(
+        "SELECT oblast, level, raion, hromada, started_at, finished_at FROM alerts "
+        "WHERE COALESCE(finished_at, '9999') >= ? ORDER BY started_at", (since_iso,)):
+        index[r["oblast"]].append({k: r[k] for k in ("level", "raion", "hromada", "started_at", "finished_at")})
+    return index
+
+
+def match(index: dict, lat: float, lon: float, pass_times: list[str]) -> dict:
     """Alerts in the event's oblast active at one of its satellite passes (or ended < LEAD_MIN before)."""
     place = place_at(round(lat, 3), round(lon, 3))
     if place is None:
@@ -125,12 +139,8 @@ def match(c, lat: float, lon: float, pass_times: list[str]) -> dict:
     oblast, raion = place
     times = sorted(pass_times)
     lo = (datetime.fromisoformat(times[0]) - timedelta(minutes=LEAD_MIN)).isoformat()
-    cand = c.execute(
-        """SELECT level, raion, hromada, started_at, finished_at FROM alerts
-           WHERE oblast = ? AND started_at <= ? AND COALESCE(finished_at, '9999') >= ?
-           ORDER BY started_at""",
-        (oblast, times[-1], lo),
-    ).fetchall()
+    cand = [r for r in index.get(oblast, ())
+            if r["started_at"] <= times[-1] and (r["finished_at"] or "9999") >= lo]
     lead = timedelta(minutes=LEAD_MIN)
     active = [r for r in cand if any(
         r["started_at"] <= t and (r["finished_at"] or "9999") >= (datetime.fromisoformat(t) - lead).isoformat()

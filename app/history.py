@@ -121,19 +121,15 @@ def fetch_now(lo: date, hi: date, avail) -> int:
                 continue
         rows = [firms._normalise(r, source) for r in _get(source, start)]
         with db.connect() as c:
-            before = c.total_changes
-            c.executemany(
-                """INSERT OR IGNORE INTO detections
-                   (source, satellite, instrument, latitude, longitude, acq_date, acq_time,
-                    acq_dt, brightness, frp, confidence, daynight)
-                   VALUES (:source, :satellite, :instrument, :latitude, :longitude, :acq_date,
-                           :acq_time, :acq_dt, :brightness, :frp, :confidence, :daynight)""",
-                rows,
-            )
-            new += c.total_changes - before
+            new += firms.insert(c, rows)
             if start + timedelta(days=WINDOW - 1) < recent:   # recent windows may still grow
-                c.execute("INSERT OR REPLACE INTO fetch_log(key, rows) VALUES (?, ?)", (key, len(rows)))
+                _log(c, key, len(rows))
     return new
+
+
+def _log(c, key: str, n: int):
+    c.execute("INSERT INTO fetch_log(key, rows) VALUES (?, ?) "
+              "ON CONFLICT(key) DO UPDATE SET rows = excluded.rows", (key, n))
 
 
 def fetch_baseline(lo: date, hi: date, progress) -> int:
@@ -148,15 +144,16 @@ def fetch_baseline(lo: date, hi: date, progress) -> int:
             rows = _get(BASE_SOURCE, start)
             with db.connect() as c:
                 c.executemany(
-                    """INSERT OR IGNORE INTO baseline_detections
+                    """INSERT INTO baseline_detections
                        (latitude, longitude, acq_date, acq_time, daynight, frp, type)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT (latitude, longitude, acq_date, acq_time) DO NOTHING""",
                     [(round(float(r["latitude"]), 5), round(float(r["longitude"]), 5), r["acq_date"],
                       str(r["acq_time"]).zfill(4), r.get("daynight"),
                       float(r["frp"]) if r.get("frp") else None, (r.get("type") or "").strip())
                      for r in rows],
                 )
-                c.execute("INSERT OR REPLACE INTO fetch_log(key, rows) VALUES (?, ?)", (key, len(rows)))
+                _log(c, key, len(rows))
             total += len(rows)
     return total
 
@@ -187,6 +184,7 @@ def run(days: int | None = None) -> dict:
         progress("rescoring")
         scoring.rescore(days + SMOOTH)
         events.build()
+        compute_daily_counts()
         done = datetime.now(timezone.utc).isoformat(timespec="minutes")
         progress(f"ready (updated {done})")
         result = {"ok": True, "new_recent": new_now, "baseline_rows": new_base, "static_cells": n_static}
@@ -203,61 +201,90 @@ def _in(box, lat, lon):
     return s <= lat <= n and w <= lon <= e
 
 
-def excess(region: str = "area", days: int | None = None) -> dict:
-    days = days or config.HISTORY_DAYS
-    box = config.REGIONS.get(region, config.BBOX)
-    lo, start, end = chart_range(days)
+def compute_daily_counts() -> int:
+    """Precompute daily counts per region into daily_counts (read by the chart API).
 
+    'now' rows are keyed by their own date; baseline-year rows are keyed by the matching
+    date in the current period, so the API can line them up without date arithmetic.
+    """
+    lo, _, end = chart_range(config.HISTORY_DAYS)
+    out = []
     with db.connect() as c:
         static = {r["cell"] for r in c.execute("SELECT DISTINCT cell FROM static_sources")}
 
         def not_static(lat, lon):
-            cell = db.fine_cell(lat, lon)
-            return not any(db.fine_key(nb) in static for nb in db.around(cell))
+            return not any(db.fine_key(nb) in static for nb in db.around(db.fine_cell(lat, lon)))
 
-        now = Counter(
-            r["acq_date"] for r in c.execute(
-                f"SELECT acq_date, latitude, longitude FROM detections WHERE source IN "
-                f"({','.join('?' * len(NOW_SOURCES))}) AND acq_date BETWEEN ? AND ?",
-                (*NOW_SOURCES, lo.isoformat(), end.isoformat()))
-            if _in(box, r["latitude"], r["longitude"]) and not_static(r["latitude"], r["longitude"])
-        )
-        base = {}
+        now_rows = [(r["acq_date"], r["latitude"], r["longitude"]) for r in c.execute(
+            f"SELECT acq_date, latitude, longitude FROM detections WHERE source IN "
+            f"({','.join('?' * len(NOW_SOURCES))}) AND acq_date BETWEEN ? AND ?",
+            (*NOW_SOURCES, lo.isoformat(), end.isoformat()))]
+        now_rows = [x for x in now_rows if not_static(x[1], x[2])]
+
+        logged = {r["key"].rsplit("|", 1)[1] for r in c.execute(
+            "SELECT key FROM fetch_log WHERE key LIKE ?", (f"{BASE_SOURCE}|{_bbox()}|%",))}
+        base_rows, base_back = {}, {}
         for year in config.BASELINE_YEARS:
             blo, bhi = shift_year(lo, year), shift_year(end, year)
-            fetched = c.execute(
-                "SELECT COUNT(*) FROM fetch_log WHERE key LIKE ? AND substr(key, -10) BETWEEN ? AND ?",
-                (f"{BASE_SOURCE}|{_bbox()}|%", (blo - timedelta(days=WINDOW - 1)).isoformat(), bhi.isoformat()),
-            ).fetchone()[0]
-            if not fetched:
-                continue
-            base[year] = Counter(
-                r["acq_date"] for r in c.execute(
-                    "SELECT acq_date, latitude, longitude, type FROM baseline_detections "
-                    "WHERE acq_date BETWEEN ? AND ?", (blo.isoformat(), bhi.isoformat()))
-                if r["type"] not in ("2", "3") and _in(box, r["latitude"], r["longitude"])
-            )
+            starts = [date.fromisoformat(s) for s in logged]
+            back = {}  # baseline-year date -> current date, only for downloaded days
+            for k in range((end - lo).days + 1):
+                d = lo + timedelta(days=k)
+                b = shift_year(d, year)
+                if any(s0 <= b < s0 + timedelta(days=WINDOW) for s0 in starts):
+                    back[b.isoformat()] = d.isoformat()
+            if not back:
+                continue  # this year was not downloaded
+            base_back[year] = back
+            base_rows[year] = [(back[r["acq_date"]], r["latitude"], r["longitude"]) for r in c.execute(
+                "SELECT acq_date, latitude, longitude, type FROM baseline_detections WHERE acq_date BETWEEN ? AND ?",
+                (blo.isoformat(), bhi.isoformat())) if r["type"] not in ("2", "3") and r["acq_date"] in back]
 
-    def mean7(counter, d, year=None):
-        vals = []
-        for k in range(SMOOTH):
-            day = d - timedelta(days=k)
-            if year:
-                day = shift_year(day, year)
-            vals.append(counter.get(day.isoformat(), 0))
-        return sum(vals) / SMOOTH
+        for region, box in config.REGIONS.items():
+            series = {"now": now_rows, **{str(y): rows for y, rows in base_rows.items()}}
+            for name, rows in series.items():
+                cnt = Counter(d for d, la, lo_ in rows if _in(box, la, lo_))
+                covered = set(base_back[int(name)].values()) if name != "now" else None
+                for k in range((end - lo).days + 1):
+                    day = (lo + timedelta(days=k)).isoformat()
+                    if covered is None or day in covered:   # no row = not downloaded
+                        out.append((region, name, day, cnt.get(day, 0)))
+        c.execute("DELETE FROM daily_counts")
+        c.executemany("INSERT INTO daily_counts(region, series, date, count) VALUES (?, ?, ?, ?)", out)
+    return len(out)
+
+
+def excess(region: str = "area", days: int | None = None) -> dict:
+    days = min(days or config.HISTORY_DAYS, config.HISTORY_DAYS)
+    box = config.REGIONS.get(region, config.BBOX)
+    lo, start, end = chart_range(days)
+
+    now, base = Counter(), {}
+    with db.connect() as c:
+        for r in c.execute("SELECT series, date, count FROM daily_counts WHERE region = ? AND date BETWEEN ? AND ?",
+                           (region, lo.isoformat(), end.isoformat())):
+            if r["series"] == "now":
+                now[r["date"]] = r["count"]
+            else:
+                base.setdefault(int(r["series"]), Counter())[r["date"]] = r["count"]
+
+    def mean7(counter, d, strict=False):
+        days_ = [(d - timedelta(days=k)).isoformat() for k in range(SMOOTH)]
+        if strict and any(x not in counter for x in days_):
+            return None   # baseline year not downloaded for this whole week
+        return sum(counter.get(x, 0) for x in days_) / SMOOTH
 
     series = []
     d = start
     while d <= end:
-        b = [mean7(cnt, d, y) for y, cnt in base.items()]
+        b = [m for m in (mean7(cnt, d, strict=True) for cnt in base.values()) if m is not None]
         b_mean = sum(b) / len(b) if b else None
         cur = mean7(now, d)
         series.append({
             "date": d.isoformat(),
             "count": now.get(d.isoformat(), 0),
             "now_7d": round(cur, 2),
-            "normal_7d": round(b_mean, 2) if b is not None and b else None,
+            "normal_7d": round(b_mean, 2) if b else None,
             "normal_min": round(min(b), 2) if b else None,
             "normal_max": round(max(b), 2) if b else None,
             "excess_7d": round(cur - b_mean, 2) if b else None,
@@ -267,10 +294,10 @@ def excess(region: str = "area", days: int | None = None) -> dict:
     total_now = sum(p["count"] for p in series)
     expected = None
     if base:
-        expected = sum(
-            sum(cnt.get(shift_year(date.fromisoformat(p["date"]), y).isoformat(), 0) for y, cnt in base.items())
-            / len(base) for p in series
-        )
+        expected = 0.0
+        for p in series:
+            have = [cnt[p["date"]] for cnt in base.values() if p["date"] in cnt]
+            expected += sum(have) / len(have) if have else 0
     return {
         "region": region, "box": box, "start": start.isoformat(), "end": end.isoformat(),
         "baseline_years": sorted(base), "series": series,

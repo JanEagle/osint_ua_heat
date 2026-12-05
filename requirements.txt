@@ -5,3 +5,5 @@ apscheduler>=3.10,<4
 python-dotenv>=1.0
 # 1.46 renamed its logs module; FastAPI's built-in telemetry then crashes every request
 opentelemetry-api<1.46
+# Postgres (Neon / Vercel Postgres) when DATABASE_URL is set
+psycopg[binary]>=3.2

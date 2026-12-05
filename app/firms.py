@@ -52,6 +52,22 @@ def _normalise(row: dict, source: str) -> dict:
     }
 
 
+INSERT_SQL = """INSERT INTO detections
+    (source, satellite, instrument, latitude, longitude, acq_date, acq_time,
+     acq_dt, brightness, frp, confidence, daynight)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (source, latitude, longitude, acq_date, acq_time) DO NOTHING"""
+COLS = ("source", "satellite", "instrument", "latitude", "longitude", "acq_date", "acq_time",
+        "acq_dt", "brightness", "frp", "confidence", "daynight")
+
+
+def insert(c, rows: list[dict]) -> int:
+    """Insert normalised detections, skipping duplicates. Returns how many were new."""
+    before = db.count(c, "detections")
+    c.executemany(INSERT_SQL, [tuple(r[k] for k in COLS) for r in rows])
+    return db.count(c, "detections") - before
+
+
 def ingest(days: int = 1) -> dict:
     """Fetch all configured sources and insert new detections. Returns counts per source."""
     result = {}
@@ -63,14 +79,5 @@ def ingest(days: int = 1) -> dict:
                 log.warning("FIRMS %s failed: %s", source, e)
                 result[source] = f"error: {e}"
                 continue
-            before = c.total_changes
-            c.executemany(
-                """INSERT OR IGNORE INTO detections
-                   (source, satellite, instrument, latitude, longitude, acq_date, acq_time,
-                    acq_dt, brightness, frp, confidence, daynight)
-                   VALUES (:source, :satellite, :instrument, :latitude, :longitude, :acq_date,
-                           :acq_time, :acq_dt, :brightness, :frp, :confidence, :daynight)""",
-                rows,
-            )
-            result[source] = {"fetched": len(rows), "new": c.total_changes - before}
+            result[source] = {"fetched": len(rows), "new": insert(c, rows)}
     return result

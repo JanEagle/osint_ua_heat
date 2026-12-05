@@ -22,6 +22,39 @@ uvicorn app.main:app --reload
 Open http://127.0.0.1:8000. On first start the app loads the last 5 days, then fetches
 new data every `POLL_MINUTES`.
 
+The data jobs can also be run by hand: `python -m app.worker poll|history|alerts|all`.
+
+## Online deployment (Vercel + Neon + GitHub Actions)
+
+Vercel only runs short request handlers: no background jobs, no writable disk. So the
+online version is split in three:
+
+| Part | Does | Where |
+|---|---|---|
+| Web app (read-only) | map + API | Vercel (`api/index.py`, `vercel.json`) |
+| Database | all data | Neon Postgres (free tier) |
+| Worker | fetches FIRMS, alerts, history | GitHub Actions (`.github/workflows/update.yml`) |
+
+1. **Database.** In the Vercel project: *Storage → Create Database → Neon*, connect it to
+   the project. Vercel then sets `DATABASE_URL` for the app by itself. Copy that
+   connection string (Neon dashboard → *Connect*), you need it in step 3.
+2. **Vercel env vars** (*Settings → Environment Variables*): `PUBLISH_DELAY_HOURS=24`
+   (recommended for a public page), plus any of `BBOX`, `BASELINE_YEARS`, `HISTORY_DAYS`
+   if you changed them. The FIRMS key is not needed on Vercel. Redeploy.
+3. **GitHub secrets** (repo *Settings → Secrets and variables → Actions*):
+   `FIRMS_MAP_KEY` and `DATABASE_URL` (the Neon string). Settings like `BBOX` must match
+   on both sides.
+4. **First fill.** *Actions → Update data → Run workflow* with job `all`. The first run
+   downloads the pre-war baseline and takes 10–30 min; after that the schedule runs a
+   poll every 30 min, alerts every 6 h and history daily.
+
+Notes:
+- GitHub may start scheduled runs a few minutes late, and pauses them after 60 days
+  without commits to the repo (re-enable under *Actions*).
+- The worker can also run from your PC against Neon: put `DATABASE_URL` in `.env` and
+  run `python -m app.worker all`.
+- Without `DATABASE_URL` everything uses the local SQLite file as before.
+
 ## Scoring (`app/scoring.py`)
 
 | Signal | Points |

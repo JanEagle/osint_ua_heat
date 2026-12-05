@@ -110,7 +110,8 @@ def enrich(events: list[dict]) -> int:
             log.warning("Overpass lookup failed for %s: %s", k, e)
             break  # likely rate-limited; try the rest next poll
         with db.connect() as c:
-            c.execute("INSERT OR REPLACE INTO context_cache(key, data) VALUES (?, ?)", (k, json.dumps(ctx)))
+            c.execute("INSERT INTO context_cache(key, data) VALUES (?, ?) "
+                      "ON CONFLICT(key) DO UPDATE SET data = excluded.data", (k, json.dumps(ctx)))
         done += 1
         time.sleep(1)
     return done

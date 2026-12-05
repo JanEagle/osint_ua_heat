@@ -301,8 +301,10 @@ async function loadStatus() {
     window._bbox = L.rectangle([[so, w], [n, e]], { color: "#3b82f6", weight: 1, fill: false, dashArray: "4" }).addTo(map);
     map.fitBounds(window._bbox.getBounds());
   }
+  $("pollBtn").hidden = !!s.read_only;
   const lines = [
-    s.key_configured ? `Polling every ${s.poll_minutes} min` : "⚠ FIRMS_MAP_KEY not set (.env)",
+    s.read_only ? "Updated by scheduled worker (~every 30 min)"
+      : s.key_configured ? `Polling every ${s.poll_minutes} min` : "⚠ FIRMS_MAP_KEY not set (.env)",
     `Shown: ${$("status").dataset.count ?? "–"}`,
     `Stored: ${s.total_events} events · ${s.total_detections} detections`,
     `Newest: ${s.newest_detection ?? "–"}`,

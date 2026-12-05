@@ -10,8 +10,14 @@ load_dotenv(ROOT / ".env")
 # Free key: https://firms.modaps.eosdis.nasa.gov/api/map_key/
 FIRMS_MAP_KEY = os.getenv("FIRMS_MAP_KEY", "").strip()
 
-# west,south,east,north  — default: Zakarpattia oblast incl. the Hungarian border
-BBOX = tuple(float(x) for x in os.getenv("BBOX", "22.1,47.8,24.7,49.1").split(","))
+# west,south,east,north  — default: all of Ukraine (the HU–UA border is a named region below)
+BBOX = tuple(float(x) for x in os.getenv("BBOX", "22.1,44.3,40.3,52.4").split(","))
+
+# Postgres connection (Neon / Vercel Postgres). Empty = local SQLite file.
+DATABASE_URL = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip()
+
+# On Vercel the web app is read-only: data is fetched by the worker (GitHub Actions).
+READ_ONLY = bool(os.getenv("VERCEL")) or os.getenv("READ_ONLY", "").lower() in ("1", "true", "yes")
 
 FIRMS_SOURCES = [
     s.strip()
@@ -41,7 +47,7 @@ CONTEXT_MAX_PER_POLL = int(os.getenv("CONTEXT_MAX_PER_POLL", "25"))
 
 # Excess-fires chart: pre-war years used as "normal", and days of history to show
 BASELINE_YEARS = [int(y) for y in os.getenv("BASELINE_YEARS", "2015,2016,2017,2018,2019,2020,2021").split(",")]
-HISTORY_DAYS = int(os.getenv("HISTORY_DAYS", "60"))
+HISTORY_DAYS = int(os.getenv("HISTORY_DAYS", "90"))  # also the chart's longest range
 
 # Named regions for the chart (west,south,east,north). "area" is always the full BBOX.
 REGIONS = {

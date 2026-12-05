@@ -1,57 +1,37 @@
-"""FastAPI server: scheduled FIRMS polling + GeoJSON API + static map."""
+"""FastAPI server: GeoJSON API + static map.
+
+Locally it also runs the data jobs on a schedule. With READ_ONLY (always on Vercel)
+it only serves what the worker (python -m app.worker, e.g. via GitHub Actions) stored.
+"""
+import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
-from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-import json
-
-from . import alerts, config, context, db, events, firms, history, scoring
+from . import config, db, history
+from .worker import poll, update_alerts
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("osint")
 
 STATIC = config.ROOT / "static"
-scheduler = BackgroundScheduler(timezone="UTC")
-
-
-def poll(days: int = 1) -> dict:
-    now = datetime.now(timezone.utc).isoformat()
-    try:
-        result = firms.ingest(days)
-        n = scoring.rescore()
-        need = events.build()
-        looked_up = context.enrich(need)
-        if looked_up:
-            events.build()
-        log.info("Poll done: %s; rescored %d; OSM lookups %d", result, n, looked_up)
-        db.set_meta("last_poll", now)
-        db.set_meta("last_result", str(result))
-        return {"ok": True, "result": result, "rescored": n, "osm_lookups": looked_up}
-    except Exception as e:
-        log.exception("Poll failed")
-        db.set_meta("last_poll", now)
-        db.set_meta("last_result", f"error: {e}")
-        return {"ok": False, "error": str(e)}
-
-
-def update_alerts():
-    try:
-        r = alerts.update()
-        if r.get("changed"):
-            events.build()
-        log.info("Alerts update: %s", r)
-    except Exception:
-        log.exception("Alerts update failed")
+scheduler = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global scheduler
+    if config.READ_ONLY:
+        log.info("Read-only mode: no scheduled jobs (data comes from the worker)")
+        yield
+        return
+    from apscheduler.schedulers.background import BackgroundScheduler
     db.init()
+    scheduler = BackgroundScheduler(timezone="UTC")
     if config.FIRMS_MAP_KEY:
         # first run backfills 5 days, then polls the last day on a schedule
         scheduler.add_job(poll, "date", kwargs={"days": 5}, id="backfill")
@@ -147,7 +127,10 @@ def status():
         n_events = c.execute("SELECT COUNT(*) FROM events").fetchone()[0]
         n_static = c.execute("SELECT COUNT(DISTINCT cell) FROM static_sources").fetchone()[0]
         n_ctx = c.execute("SELECT COUNT(*) FROM context_cache").fetchone()[0]
+    meta = db.get_meta()
     return {
+        "read_only": config.READ_ONLY,
+        "database": "postgres" if db.IS_PG else "sqlite",
         "key_configured": bool(config.FIRMS_MAP_KEY),
         "bbox": config.BBOX,
         "sources": config.FIRMS_SOURCES,
@@ -160,14 +143,16 @@ def status():
         "static_source_cells": n_static,
         "osm_context_cached": n_ctx,
         "regions": config.REGIONS,
-        "alerts_rows": db.get_meta().get("alerts_rows"),
-        "alerts_latest": db.get_meta().get("alerts_latest"),
-        **db.get_meta(),
+        "alerts_rows": meta.get("alerts_rows"),
+        "alerts_latest": meta.get("alerts_latest"),
+        **meta,
     }
 
 
 @app.post("/api/poll")
 def poll_now(days: int = Query(1, ge=1, le=5)):
+    if config.READ_ONLY:
+        raise HTTPException(403, "read-only deployment: data is fetched by the scheduled worker")
     return poll(days)
 
 

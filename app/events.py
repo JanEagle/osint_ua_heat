@@ -11,10 +11,11 @@ An event's score starts from its strongest detection and is then adjusted for:
 import json
 import math
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from . import alerts, context, db
 
+EVENT_DAYS = 90          # events are kept for this many days (the chart's maximum range)
 EPS_KM = 1.5
 EPS_H = 24
 GRID_DEG = 0.03          # bucket size for neighbour search, must exceed EPS_KM
@@ -61,22 +62,31 @@ def _cluster(dets, times):
 
 
 def build() -> list[dict]:
-    """Rebuild all events. Returns events that still need an OSM context lookup."""
+    """Rebuild events for the last EVENT_DAYS. Returns events that still need an OSM lookup.
+
+    Reads everything it needs in one go and writes in batches, so it stays fast
+    against a remote database.
+    """
+    now = datetime.now(timezone.utc)
+    ev_from = (now - timedelta(days=EVENT_DAYS)).isoformat()
+    ctx_from = (now - timedelta(days=EVENT_DAYS + PERSIST_WINDOW_DAYS)).isoformat()
     with db.connect() as c:
-        dets = [dict(r) for r in c.execute(
+        rows = [dict(r) for r in c.execute(
             "SELECT id, latitude, longitude, acq_dt, acq_date, frp, daynight, source, score, reasons "
-            "FROM detections ORDER BY acq_dt")]
+            "FROM detections WHERE acq_dt >= ? ORDER BY acq_dt", (ctx_from,))]
         static = {r["cell"] for r in c.execute("SELECT DISTINCT cell FROM static_sources")}
         cache = {r["key"]: json.loads(r["data"]) for r in c.execute("SELECT key, data FROM context_cache")}
+        alert_index = alerts.load(c, (now - timedelta(days=EVENT_DAYS + 2)).isoformat())
 
-    times = [datetime.fromisoformat(d["acq_dt"]) for d in dets]
+    # older detections only count towards persistence; events are built from the window
     days_by_cell = defaultdict(set)
-    for d in dets:
+    for d in rows:
         days_by_cell[db.fine_cell(d["latitude"], d["longitude"])].add(d["acq_date"])
+    dets = [d for d in rows if d["acq_dt"] >= ev_from]
+    times = [datetime.fromisoformat(d["acq_dt"]) for d in dets]
 
     events, membership, need_context = [], [], []
-    ac = db.open_conn()  # one read connection for alert lookups
-    has_alerts = ac.execute("SELECT 1 FROM alerts LIMIT 1").fetchone() is not None
+    has_alerts = bool(alert_index)
     for members in _cluster(dets, times):
         ms = [dets[i] for i in members]
         w = [max(m["frp"] or 0, 0.1) for m in ms]
@@ -115,7 +125,7 @@ def build() -> list[dict]:
 
         alert = None
         if has_alerts:
-            alert = alerts.match(ac, lat, lon, list({m["acq_dt"] for m in ms}))
+            alert = alerts.match(alert_index, lat, lon, list({m["acq_dt"] for m in ms}))
             adj, why = alerts.adjust(alert)
             score += adj
             reasons += why
@@ -138,21 +148,16 @@ def build() -> list[dict]:
         if ctx is None:
             need_context.append(ev)
 
-    ac.close()
     order = sorted(range(len(events)), key=lambda k: events[k]["start_dt"])
+    cols = ("id", "latitude", "longitude", "start_dt", "end_dt", "n_detections", "n_passes", "sensors",
+            "peak_frp", "total_frp", "night", "persist_days", "score", "reasons", "context", "oblast", "alert")
+    ev_rows, links = [], []
+    for new_id, k in enumerate(order, start=1):
+        ev = events[k] | {"id": new_id}
+        ev_rows.append(tuple(ev[col] for col in cols))
+        links += [(new_id, did) for did in membership[k]]
     with db.connect() as c:
         c.execute("DELETE FROM events")
-        for new_id, k in enumerate(order, start=1):
-            ev = events[k] | {"id": new_id}
-            c.execute(
-                """INSERT INTO events (id, latitude, longitude, start_dt, end_dt, n_detections,
-                       n_passes, sensors, peak_frp, total_frp, night, persist_days, score, reasons, context,
-                       oblast, alert)
-                   VALUES (:id, :latitude, :longitude, :start_dt, :end_dt, :n_detections, :n_passes,
-                       :sensors, :peak_frp, :total_frp, :night, :persist_days, :score, :reasons, :context,
-                       :oblast, :alert)""",
-                ev,
-            )
-            c.executemany("UPDATE detections SET event_id = ? WHERE id = ?",
-                          [(new_id, did) for did in membership[k]])
+        c.executemany(f"INSERT INTO events ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", ev_rows)
+        c.executemany("UPDATE detections SET event_id = ? WHERE id = ?", links)
     return need_context
