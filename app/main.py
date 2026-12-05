@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config, db, history
-from .worker import poll, update_alerts
+from .worker import poll, run_history, update_alerts
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("osint")
@@ -31,15 +31,20 @@ async def lifespan(app: FastAPI):
         return
     from apscheduler.schedulers.background import BackgroundScheduler
     db.init()
+    if not config.SCHEDULER:
+        log.info("No local schedule (shared database: the GitHub Actions worker updates it). "
+                 "'Fetch now' still works.")
+        yield
+        return
     scheduler = BackgroundScheduler(timezone="UTC")
     if config.FIRMS_MAP_KEY:
         # first run backfills 5 days, then polls the last day on a schedule
         scheduler.add_job(poll, "date", kwargs={"days": 5}, id="backfill")
         scheduler.add_job(poll, "interval", minutes=config.POLL_MINUTES, id="poll")
         # baseline + history for the excess chart: shortly after start, then daily
-        scheduler.add_job(history.run, "date", id="history_start",
+        scheduler.add_job(run_history, "date", id="history_start",
                           run_date=datetime.now(timezone.utc) + timedelta(seconds=20))
-        scheduler.add_job(history.run, "cron", hour=3, minute=15, id="history_daily")
+        scheduler.add_job(run_history, "cron", hour=3, minute=15, id="history_daily")
     else:
         log.warning("FIRMS_MAP_KEY not set - polling disabled. Copy .env.example to .env.")
     # air-raid alerts (no FIRMS key needed): at start, then every 6 hours
@@ -130,6 +135,7 @@ def status():
     meta = db.get_meta()
     return {
         "read_only": config.READ_ONLY,
+        "scheduler": config.SCHEDULER,
         "database": "postgres" if db.IS_PG else "sqlite",
         "key_configured": bool(config.FIRMS_MAP_KEY),
         "bbox": config.BBOX,

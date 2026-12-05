@@ -311,7 +311,7 @@ async function loadStatus() {
   }
   $("pollBtn").hidden = !!s.read_only;
   const lines = [
-    s.read_only ? "Updated by scheduled worker (~every 30 min)"
+    s.read_only || !s.scheduler ? "Updated by scheduled worker (~every 30 min)"
       : s.key_configured ? `Polling every ${s.poll_minutes} min` : "⚠ FIRMS_MAP_KEY not set (.env)",
     `Shown: ${$("status").dataset.count ?? "–"}`,
     `Stored: ${s.total_events} events · ${s.total_detections} detections`,
@@ -361,7 +361,7 @@ $("pollBtn").onclick = async () => {
   $("pollBtn").disabled = true;
   try {
     const r = await (await fetch("/api/poll?days=2", { method: "POST" })).json();
-    if (!r.ok) alert(r.error);
+    if (!r.ok) alert(r.busy ? "Another update is running right now. Try again in a few minutes." : r.error);
   } finally {
     $("pollBtn").disabled = false;
     load();

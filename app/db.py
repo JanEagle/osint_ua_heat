@@ -268,3 +268,40 @@ def get_meta() -> dict:
 def cell_id(lat: float, lon: float) -> str:
     d = config.BASELINE_CELL_DEG
     return f"{int(lat // d)}:{int(lon // d)}"
+
+
+class Busy(RuntimeError):
+    """Another update (scheduled worker or a manual fetch) holds the lock."""
+
+
+@contextmanager
+def job_lock(name: str, wait_s: float = 0, hold_h: float = 2):
+    """One data update at a time across all machines sharing this database.
+
+    The lock is a row in meta ('expiry|owner'); an expired lock (crashed job) is taken
+    over. Works the same on SQLite and Postgres, including Neon's connection pooler.
+    """
+    import os
+    import socket
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    deadline = time.time() + wait_s
+    while True:
+        now = datetime.now(timezone.utc)
+        mine = f"{(now + timedelta(hours=hold_h)).isoformat()}|{name}@{socket.gethostname()}:{os.getpid()}"
+        with connect() as c:
+            c.execute("INSERT INTO meta(key, value) VALUES ('job_lock', ?) ON CONFLICT(key) "
+                      "DO UPDATE SET value = excluded.value WHERE meta.value < ?", (mine, now.isoformat()))
+        with connect() as c:
+            held = c.execute("SELECT value FROM meta WHERE key = 'job_lock'").fetchone()[0]
+        if held == mine:
+            break
+        if time.time() >= deadline:
+            raise Busy(f"another update is running ({held.split('|', 1)[-1]})")
+        time.sleep(10)
+    try:
+        yield
+    finally:
+        with connect() as c:
+            c.execute("UPDATE meta SET value = '' WHERE key = 'job_lock' AND value = ?", (mine,))

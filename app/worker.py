@@ -14,9 +14,20 @@ from datetime import datetime, timezone
 from . import alerts, config, context, db, events, firms, history, scoring
 
 log = logging.getLogger("osint.worker")
+WAIT_S = 20 * 60  # the command waits this long if another update is running
 
 
-def poll(days: int = 1) -> dict:
+def poll(days: int = 1, wait_s: float = 0) -> dict:
+    """Fetch the latest detections. Skips (ok=False, busy=True) if another update runs."""
+    try:
+        with db.job_lock("poll", wait_s):
+            return _poll(days)
+    except db.Busy as e:
+        log.info("Poll skipped: %s", e)
+        return {"ok": False, "busy": True, "error": str(e)}
+
+
+def _poll(days: int) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     try:
         result = firms.ingest(days)
@@ -39,13 +50,26 @@ def poll(days: int = 1) -> dict:
         return {"ok": False, "error": str(e)}
 
 
-def update_alerts() -> dict:
+def run_history(wait_s: float = 0) -> dict:
     try:
-        r = alerts.update()
-        if r.get("changed"):
-            events.build()
+        with db.job_lock("history", wait_s):
+            return history.run()
+    except db.Busy as e:
+        log.info("History skipped: %s", e)
+        return {"ok": False, "busy": True, "error": str(e)}
+
+
+def update_alerts(wait_s: float = 0) -> dict:
+    try:
+        with db.job_lock("alerts", wait_s):
+            r = alerts.update()
+            if r.get("changed"):
+                events.build()
         log.info("Alerts update: %s", r)
         return r
+    except db.Busy as e:
+        log.info("Alerts skipped: %s", e)
+        return {"ok": False, "busy": True, "error": str(e)}
     except Exception as e:
         log.exception("Alerts update failed")
         return {"ok": False, "error": str(e)}
@@ -63,14 +87,14 @@ def main(argv: list[str]) -> int:
     db.init()
     results = []
     if job in ("alerts", "all"):
-        results.append(update_alerts())
+        results.append(update_alerts(WAIT_S))
     if job in ("history", "all"):
-        results.append(history.run())
+        results.append(run_history(WAIT_S))
     if job in ("poll", "all"):
         # first ever poll backfills 5 days
-        results.append(poll(5 if not db.get_meta().get("last_poll") else 2))  # 2 days: scheduled runs can be late
+        results.append(poll(5 if not db.get_meta().get("last_poll") else 2, WAIT_S))  # 2 days: scheduled runs can be late
     print(results)
-    return 0 if all(r.get("ok", True) for r in results) else 1
+    return 0 if all(r.get("ok", True) or r.get("busy") for r in results) else 1
 
 
 if __name__ == "__main__":

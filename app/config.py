@@ -20,6 +20,11 @@ DATABASE_URL = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").st
 # On Vercel the web app is read-only: data is fetched by the worker (GitHub Actions).
 READ_ONLY = bool(os.getenv("VERCEL")) or os.getenv("READ_ONLY", "").lower() in ("1", "true", "yes")
 
+# Run the data jobs on a timer inside the local web app. Default: only with the local
+# SQLite file; with a shared Postgres the GitHub Actions schedule does it (the
+# "Fetch now" button still works, a lock keeps updates from overlapping).
+SCHEDULER = os.getenv("SCHEDULER", "0" if DATABASE_URL else "1").lower() in ("1", "true", "yes")
+
 FIRMS_SOURCES = [
     s.strip()
     for s in os.getenv(
