@@ -1,0 +1,10 @@
+# secrets: your FIRMS key lives in .env (and any copies of it)
+.env
+.env*
+!.env.example
+
+# local environment and data
+.venv/
+__pycache__/
+/data/
+.claude/

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thermal Anomaly Monitor</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/static/style.css?v=5">
+</head>
+<body>
+  <aside id="panel">
+    <h1>Thermal Anomaly Monitor</h1>
+    <p class="sub">Ukraine · focus: Zakarpattia / HU–UA border · NASA FIRMS · study use</p>
+    <div class="btnrow">
+      <button id="borderBtn" class="secondary">Zoom to HU–UA border</button>
+      <button id="allBtn" class="secondary">Whole area</button>
+    </div>
+
+    <label>Time window: <b id="hoursLabel">72 h</b>
+      <input id="hours" type="range" min="6" max="240" step="6" value="72">
+    </label>
+    <label>Minimum score: <b id="scoreLabel">0</b>
+      <input id="minScore" type="range" min="-2" max="10" step="1" value="0">
+    </label>
+    <label class="row"><input id="basemap" type="checkbox"> Satellite basemap</label>
+    <label class="row"><input id="showDets" type="checkbox"> Show individual detections</label>
+
+    <fieldset class="imagery">
+      <legend>NASA satellite imagery (GIBS)</legend>
+      <label>Date (UTC) <input id="imgDate" type="date"></label>
+      <label>Image layer
+        <select id="imgLayer">
+          <option value="">None</option>
+          <option value="tc20">True colour · NOAA-20 (early afternoon)</option>
+          <option value="tc21">True colour · NOAA-21 (early afternoon)</option>
+          <option value="aqua">True colour · MODIS Aqua (early afternoon)</option>
+          <option value="nightir">Night: lights + infrared clouds · NOAA-20</option>
+          <option value="dnb">Night lights · NOAA-20 Day/Night Band</option>
+          <option value="ntl">Night lights · gap-filled, moonlight-corrected (~2 days delay)</option>
+        </select>
+      </label>
+      <label>Cloud layer
+        <select id="cloudLayer">
+          <option value="">None</option>
+          <option value="day">Clouds, day pass · NOAA-20</option>
+          <option value="night">Clouds, night pass · NOAA-20</option>
+        </select>
+      </label>
+      <label>Opacity <input id="imgOpacity" type="range" min="0.2" max="1" step="0.1" value="0.8"></label>
+      <label class="row"><input id="cloudClick" type="checkbox"> Click the map to check clouds at a point</label>
+      <p class="muted">No detection under cloud means "the satellite couldn't see", not "nothing happened".</p>
+    </fieldset>
+
+    <button id="pollBtn">Fetch now from FIRMS</button>
+    <div id="status" class="muted">Loading…</div>
+
+    <div class="legend">
+      <div><span class="dot" style="background:#9ca3af"></span> score ≤ 1 · likely routine</div>
+      <div><span class="dot" style="background:#f59e0b"></span> 2–3 · unusual</div>
+      <div><span class="dot" style="background:#ef4444"></span> 4–5 · notable</div>
+      <div><span class="dot" style="background:#a21caf"></span> ≥ 6 · check imagery &amp; reports</div>
+    </div>
+
+    <p class="muted">Circles are events: detections within 1.5 km and 24 h of each other.
+      Thick outline = seen on more than one pass. Size = peak fire power.</p>
+
+    <section class="viz-root">
+      <h2>Daily fires vs pre-war normal</h2>
+      <div class="btnrow">
+        <select id="exRegion">
+          <option value="border">HU–UA border (Zakarpattia)</option>
+          <option value="area" selected>Whole monitored area</option>
+        </select>
+        <select id="exDays">
+          <option value="30">30 days</option>
+          <option value="60" selected>60 days</option>
+          <option value="90">90 days</option>
+        </select>
+      </div>
+      <div id="exSummary" class="summary"></div>
+      <div class="chartbox"><canvas id="exChart" aria-label="Daily fire detections compared with the pre-war normal" role="img"></canvas></div>
+      <p class="muted" id="exNote"></p>
+      <details><summary>Show as table</summary><div id="exTable"></div></details>
+    </section>
+
+    <h2>Top events</h2>
+    <ol id="list"></ol>
+
+    <p class="note">A score ranks <i>thermal anomalies</i> for review. It is not evidence of a strike.
+      Verify with imagery and independent reports before drawing conclusions.</p>
+  </aside>
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <script src="/static/dnb_lut.js?v=1"></script>
+  <script src="/static/app.js?v=6"></script>
+</body>
+</html>

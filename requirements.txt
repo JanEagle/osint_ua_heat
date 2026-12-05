@@ -1,0 +1,7 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+requests>=2.32
+apscheduler>=3.10,<4
+python-dotenv>=1.0
+# 1.46 renamed its logs module; FastAPI's built-in telemetry then crashes every request
+opentelemetry-api<1.46
