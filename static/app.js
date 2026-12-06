@@ -260,6 +260,7 @@ function eventPopup(p) {
     <tr><td>Heat here</td><td>${p.persist_days} day(s) in last 30</td></tr>
     <tr><td>Area</td><td>${p.alert?.raion ? esc(p.alert.raion) + ", " : ""}${esc(p.oblast ?? "outside Ukraine")}</td></tr>
     <tr><td>Air-raid alert</td><td>${alertText(p.alert)}</td></tr>
+    ${p.oblast ? `<tr><td>News (VIINA)</td><td>${warText(p.war)}</td></tr>` : ""}
     <tr><td>On the ground</td><td>${ctx}</td></tr>
     <tr><td>Location</td><td>${p.latitude.toFixed(4)}, ${p.longitude.toFixed(4)}</td></tr>
   </table><ul class="reasons">${p.reasons.map((r) => `<li>${esc(r)}</li>`).join("") || "<li>no flags</li>"}</ul>
@@ -280,6 +281,90 @@ function detPopup(p) {
     <tr><td>Confidence</td><td>${esc(p.confidence)}</td></tr>
   </table><div class="reasons">${esc(p.reasons) || "no flags"}</div>
   <p>${links(p.latitude, p.longitude, p.acq_date)}</p></div>`;
+}
+
+// ---- War events and occupied territory (VIINA, news-based, ODbL) ----
+const WAR_COLOR = { strike: "#1d4ed8", damage: "#0e7490", ground: "#15803d", airdef: "#a16207", other: "#64748b" };
+const WAR_ATTR = 'War data: <a href="https://github.com/zhukovyuri/VIINA">VIINA 2.0</a> (ODbL)';
+const SOURCES = {
+  "24tvua": "24 Kanal (UA)", espreso: "Espreso (UA)", forbesua: "Forbes Ukraine", interfaxua: "Interfax-Ukraine",
+  kp: "Komsomolskaya Pravda (RU)", liga: "LIGA.net (UA)", liveuamap: "Liveuamap", militarnyy: "Militarnyi (UA)",
+  mz: "Mediazona (RU, independent)", meduza: "Meduza (RU, independent)", nv: "NV (UA)",
+  ng: "Nezavisimaya Gazeta (RU)", ntv: "NTV (RU, state-aligned)", pravdaua: "Ukrainska Pravda",
+  ria: "RIA Novosti (RU, state)", unian: "UNIAN (UA)",
+};
+const PRECISION = { STREET: "street", ADM3: "town / village centre", ADM2: "district (raion) centre" };
+const ACTOR = { rus: "Russian forces", ukr: "Ukrainian forces", both: "both sides", "": "not stated" };
+map.createPane("front").style.zIndex = 350;   // under the markers
+const warLayer = L.layerGroup();
+let frontLayer = null;
+
+function warPopup(p) {
+  const reps = (p.reports || []).map((r) =>
+    `<li><b>${esc(SOURCES[r.source] ?? r.source)}</b>: ${esc(r.text.slice(0, 160))}${r.text.length > 160 ? "…" : ""}
+     ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">open</a>` : ""}</li>`).join("");
+  return `<div class="popup"><b>${esc(p.place)} · ${esc(p.date)}</b><table>
+    <tr><td>Reported</td><td>${p.labels.map(esc).join(", ") || "military activity"}</td></tr>
+    <tr><td>Initiated by</td><td>${ACTOR[p.actor] ?? "not stated"}</td></tr>
+    <tr><td>Area</td><td>${esc(p.raion)}, ${esc(p.oblast)}</td></tr>
+    <tr><td>Located at</td><td>${PRECISION[p.precision] ?? esc(p.precision)} (not the exact spot)</td></tr>
+    <tr><td>News reports</td><td>${p.n_reports}</td></tr>
+  </table><ul class="reasons">${reps || "<li>no report text</li>"}</ul>
+  <p class="muted">Machine-classified from news; check the reports. Source: VIINA 2.0, ODbL.</p></div>`;
+}
+
+async function loadWar() {
+  warLayer.clearLayers();
+  if (!$("showWar").checked) return;
+  const d = await (await fetch(`/api/war_events?hours=${$("hours").value}&kind=${$("warKind").value}`)).json();
+  for (const f of d.features) {
+    const p = f.properties, [lon, lat] = f.geometry.coordinates;
+    const kind = p.kinds.split(",")[0], size = Math.round(8 + Math.min(8, Math.sqrt(p.n_reports) * 2));
+    L.marker([lat, lon], {
+      icon: L.divIcon({ className: "", iconSize: [size, size],
+        html: `<span class="war-sq" style="width:${size}px;height:${size}px;background:${WAR_COLOR[kind]}"></span>` }),
+      keyboard: false, bubblingMouseEvents: false,
+    }).bindPopup(warPopup(p), { maxWidth: 340 }).addTo(warLayer);
+  }
+  $("warInfo").textContent = `${d.features.length} place-days with reports in this time window` +
+    (d.features.length ? `, latest ${d.features[0].properties.date}` : " (VIINA updates once a day)");
+}
+
+async function loadFront() {
+  if (frontLayer) { map.removeLayer(frontLayer); frontLayer = null; }
+  if (!$("showFront").checked) return;
+  const d = await (await fetch("/api/frontline")).json();
+  const occ = d.layers.occupied, con = d.layers.contested;
+  frontLayer = L.layerGroup();
+  if (occ?.geometry) L.geoJSON(occ.geometry, { pane: "front", interactive: false,
+    style: { color: "#7f1d1d", weight: 1.5, fillColor: "#b91c1c", fillOpacity: 0.18 } }).addTo(frontLayer);
+  if (con?.geometry) L.geoJSON(con.geometry, { pane: "front", interactive: false,
+    style: { color: "#c2410c", weight: 1.5, dashArray: "4", fillColor: "#f97316", fillOpacity: 0.3 } }).addTo(frontLayer);
+  frontLayer.addTo(map);
+  $("warInfo").textContent = occ ? `Occupied territory as of ${occ.date} (${occ.places} populated places` +
+    `${con?.places ? `, ${con.places} contested` : ""})` : "No territory data yet (the worker adds it daily).";
+}
+
+function syncWarAttribution() {
+  const on = $("showWar").checked || $("showFront").checked;
+  map.attributionControl[on ? "addAttribution" : "removeAttribution"](WAR_ATTR);
+}
+$("showWar").onchange = () => {
+  if ($("showWar").checked) warLayer.addTo(map); else map.removeLayer(warLayer);
+  syncWarAttribution(); loadWar();
+};
+$("warKind").onchange = loadWar;
+$("showFront").onchange = () => { syncWarAttribution(); loadFront(); };
+
+function warText(w) {
+  if (!w) return "<i>not checked</i>";
+  const parts = (w.reports || []).map((r) =>
+    `${esc(r.place)} ${esc(r.date.slice(5))} (${r.km} km)` +
+    (r.first?.url ? ` <a href="${esc(r.first.url)}" target="_blank" rel="noopener">report</a>` : ""));
+  let s = parts.length ? `<span class="cloud-yes">attack reported</span>: ${parts.join("; ")}` : "no attack reported nearby";
+  if (w.occupied) s += "<br>in occupied territory";
+  else if (w.front_km != null && w.front_km <= 30) s += `<br>${w.front_km} km from front line`;
+  return s;
 }
 
 async function load() {
@@ -325,6 +410,7 @@ async function load() {
   });
 
   $("status").dataset.count = `${ev.features.length} events · ${det.features.length} detections`;
+  loadWar();
   await loadStatus();
 }
 

@@ -8,12 +8,13 @@ on:
     - cron: "7,37 * * * *"   # FIRMS poll, every 30 min
     - cron: "20 */6 * * *"   # air-raid alerts
     - cron: "45 3 * * *"     # baseline + history for the chart
+    - cron: "30 5 * * *"     # VIINA war events + occupied territory (published ~04:40 UTC)
   workflow_dispatch:
     inputs:
       job:
         description: "Job to run"
         type: choice
-        options: [all, poll, history, alerts]
+        options: [all, poll, history, alerts, war]
         default: all
 
 # one run at a time; a late run waits instead of overlapping
@@ -38,6 +39,7 @@ jobs:
           case "${{ github.event.schedule }}" in
             "20 */6 * * *") echo "job=alerts" >> "$GITHUB_OUTPUT" ;;
             "45 3 * * *")   echo "job=history" >> "$GITHUB_OUTPUT" ;;
+            "30 5 * * *")   echo "job=war" >> "$GITHUB_OUTPUT" ;;
             "")             echo "job=${{ inputs.job }}" >> "$GITHUB_OUTPUT" ;;
             *)              echo "job=poll" >> "$GITHUB_OUTPUT" ;;
           esac

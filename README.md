@@ -189,6 +189,34 @@ The time match is per satellite pass, not per event span, so long events aren't 
 to unrelated alerts. Raions renamed in 2024 (Samarivskyi/Novomoskovskyi, etc.) are mapped
 to both names.
 
+## War events and occupied territory (`app/war.py`, VIINA)
+
+Two optional map layers (panel *War events*), both from
+[VIINA 2.0](https://github.com/zhukovyuri/VIINA) (Georgetown University), updated daily
+by the worker (`python -m app.worker war`, GitHub Actions 05:30 UTC):
+
+- **News-reported war events**: VIINA reads Ukrainian and Russian news every 6 hours,
+  geocodes the place named in each report and classifies it with a language model
+  (shelling, drone strike, damage, casualties, fighting, air defence ...). The map shows
+  military reports of the last 90 days located at least to a town, one square per place
+  per day, with the headlines and links. A square is the **town centre**, not the impact
+  point, and labels are machine-made: read the reports.
+- **Occupied territory**: VIINA's daily control status of 33,000 populated places, a
+  majority vote of DeepStateMap, ISW, UAControlMap, Wikipedia and VIINA reports, merged
+  into one shape. Refreshed every 3 days (the 35 MB file is served from the author's
+  Git LFS quota, so we keep downloads modest).
+- **Fire cross-check**: a fire event in Ukraine gets **+1** when news reports a strike
+  or damage within 10 km on the same or previous day, and its popup says whether it lies
+  in occupied territory or within 30 km of the front line.
+
+VIINA covers Ukraine only (not Russia). Licence: **ODbL 1.0**. "Contains information from
+VIINA, which is made available here under the Open Database License (ODbL)." The data
+served by `/api/war_events` and `/api/frontline` is a derived database and is likewise
+available under the ODbL. Cite: Zhukov, Yuri and Natalie Ayers (2023), "VIINA 2.0:
+Violent Incident Information from News Articles on the 2022 Russian Invasion of Ukraine."
+
+ACLED was not used: its terms do not allow showing its data on other platforms.
+
 ## Night lights before/after (blackout check)
 
 **Night lights before/after** in an event popup compares the NOAA-20 gap-filled,

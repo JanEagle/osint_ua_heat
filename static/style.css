@@ -69,3 +69,10 @@ details th:first-child, details td:first-child { text-align: left; }
   background: #fff; border-radius: 4px; padding: 2px; }
 #imgNote:empty { display: none; }
 .gibs-legend[hidden] { display: none; }
+
+/* war events (VIINA): squares, so they never look like fire circles */
+.war-sq { display: block; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #111827; border-radius: 2px; }
+.sq { display: inline-block; width: 10px; height: 10px; border: 1px solid #111827; border-radius: 2px; margin-right: 4px; }
+.legend-war { margin-top: 6px; }
+.popup .muted { font-size: 11px; color: #6b7280; margin: 4px 0 0; }
+.popup a { color: #1d4ed8; }

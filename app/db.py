@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS events (
     reasons       TEXT,              -- JSON list
     context       TEXT,              -- JSON from OpenStreetMap lookup, or NULL
     oblast        TEXT,
-    alert         TEXT               -- JSON: matching air-raid alerts
+    alert         TEXT,              -- JSON: matching air-raid alerts
+    war           TEXT               -- JSON: VIINA news reports nearby + front-line distance
 );
 CREATE INDEX IF NOT EXISTS idx_ev_end ON events(end_dt);
 
@@ -123,6 +124,31 @@ CREATE TABLE IF NOT EXISTS daily_counts (
     date   TEXT NOT NULL,
     count  INTEGER NOT NULL,
     PRIMARY KEY (region, series, date)
+);
+
+-- War events from news reports (VIINA, ODbL), one row per populated place per day
+CREATE TABLE IF NOT EXISTS war_events (
+    id         TEXT PRIMARY KEY,     -- date|geonameid
+    date       TEXT,                 -- YYYY-MM-DD
+    latitude   REAL,
+    longitude  REAL,
+    place      TEXT,
+    raion      TEXT,
+    oblast     TEXT,
+    precision  TEXT,                 -- STREET / ADM3 (town) / ADM2 (district)
+    kinds      TEXT,                 -- comma list: strike, damage, ground, airdef, other
+    tags       TEXT,                 -- comma list of VIINA t_* labels
+    actor      TEXT,                 -- rus / ukr / both / ''
+    n_reports  INTEGER,
+    reports    TEXT                  -- JSON list of {source, text, url}, up to 3
+);
+CREATE INDEX IF NOT EXISTS idx_war_date ON war_events(date);
+
+-- Map layers built by the worker (e.g. occupied territory), stored as GeoJSON
+CREATE TABLE IF NOT EXISTS war_layers (
+    name    TEXT PRIMARY KEY,
+    data    TEXT,
+    updated TEXT
 );
 """
 
@@ -222,6 +248,7 @@ def init():
     with connect() as c:
         if IS_PG:
             c.executescript(_pg_schema(SCHEMA))
+            c.execute("ALTER TABLE events ADD COLUMN IF NOT EXISTS war TEXT")
             return
         cols = [r["name"] for r in c.execute("PRAGMA table_info(static_sources)")]
         if cols and "origin" not in cols:  # older layout without origin column
@@ -233,6 +260,8 @@ def init():
         c.executescript(SCHEMA)
         if det_cols and "event_id" not in det_cols:
             c.execute("ALTER TABLE detections ADD COLUMN event_id INTEGER")
+        if ev_cols and "war" not in ev_cols:
+            c.execute("ALTER TABLE events ADD COLUMN war TEXT")
 
 
 def count(c, table: str) -> int:

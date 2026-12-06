@@ -16,7 +16,8 @@ import psycopg
 from . import config, db
 
 TABLES = ["meta", "detections", "baseline", "events", "alerts", "static_sources",
-          "baseline_detections", "fetch_log", "context_cache", "daily_counts"]
+          "baseline_detections", "fetch_log", "context_cache", "daily_counts",
+          "war_events", "war_layers"]
 BATCH = 5000
 BACKUP_DIR = config.ROOT / "backups"
 
@@ -31,7 +32,13 @@ def _open_live():
 def _copy(src, dst, ph: str, log=print):
     for t in TABLES:
         cur = src.cursor()
-        cur.execute(f"SELECT * FROM {t}")
+        try:
+            cur.execute(f"SELECT * FROM {t}")
+        except Exception:  # table did not exist when an older backup was made
+            log(f"  {t}: not in source, skipped")
+            if hasattr(src, "rollback"):
+                src.rollback()
+            continue
         cols = [d[0] for d in cur.description]
         sql = f"INSERT INTO {t} ({', '.join(cols)}) VALUES ({', '.join([ph] * len(cols))})"
         dcur = dst.cursor()

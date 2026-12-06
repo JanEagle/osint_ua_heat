@@ -12,8 +12,8 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, history
-from .worker import poll, run_history, update_alerts
+from . import config, db, history, war
+from .worker import poll, run_history, update_alerts, update_war
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("osint")
@@ -51,6 +51,10 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(update_alerts, "date", id="alerts_start",
                       run_date=datetime.now(timezone.utc) + timedelta(seconds=5))
     scheduler.add_job(update_alerts, "interval", hours=6, id="alerts")
+    # VIINA war events + occupied territory: shortly after start, then daily after VIINA's release
+    scheduler.add_job(update_war, "date", id="war_start",
+                      run_date=datetime.now(timezone.utc) + timedelta(seconds=40))
+    scheduler.add_job(update_war, "cron", hour=5, minute=30, id="war_daily")
     scheduler.start()
     yield
     if scheduler.running:
@@ -110,12 +114,43 @@ def list_events(
         p["reasons"] = json.loads(p["reasons"] or "[]")
         p["context"] = json.loads(p["context"]) if p["context"] else None
         p["alert"] = json.loads(p["alert"]) if p["alert"] else None
+        p["war"] = json.loads(p["war"]) if p.get("war") else None
         features.append({
             "type": "Feature",
             "geometry": {"type": "Point", "coordinates": [r["longitude"], r["latitude"]]},
             "properties": p,
         })
     return {"type": "FeatureCollection", "features": features}
+
+
+@app.get("/api/war_events")
+def war_events(hours: float = Query(72, ge=1, le=24 * 90), kind: str = Query("")):
+    """VIINA news-based war events (one per place per day), as GeoJSON. ODbL."""
+    # VIINA has dates only (no times): include every day the time window touches
+    first = (datetime.now(timezone.utc) - timedelta(hours=hours)).date().isoformat()
+    with db.connect() as c:
+        rows = c.execute("SELECT * FROM war_events WHERE date >= ? ORDER BY date DESC", (first,)).fetchall()
+    feats = []
+    for r in rows:
+        p = dict(r)
+        if kind and kind not in p["kinds"].split(","):
+            continue
+        p["reports"] = json.loads(p["reports"] or "[]")
+        p["labels"] = [war.LABELS.get(t, t) for t in (p["tags"] or "").split(",") if t]
+        feats.append({"type": "Feature",
+                      "geometry": {"type": "Point", "coordinates": [r["longitude"], r["latitude"]]},
+                      "properties": p})
+    return {"type": "FeatureCollection", "features": feats, "attribution": war.ATTRIBUTION,
+            "license": "ODbL 1.0 (https://opendatacommons.org/licenses/odbl/1-0/)"}
+
+
+@app.get("/api/frontline")
+def frontline():
+    """Occupied / contested territory (VIINA control status, merged). ODbL."""
+    with db.connect() as c:
+        layers = {r["name"]: json.loads(r["data"]) for r in c.execute("SELECT name, data FROM war_layers")}
+    return {"layers": layers, "attribution": war.ATTRIBUTION,
+            "license": "ODbL 1.0 (https://opendatacommons.org/licenses/odbl/1-0/)"}
 
 
 @app.get("/api/excess")

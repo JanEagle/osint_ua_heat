@@ -3,7 +3,8 @@
     python -m app.worker poll      # latest FIRMS detections (+ events, OSM context)
     python -m app.worker history   # pre-war baseline + NOAA-20 history for the chart
     python -m app.worker alerts    # official air-raid alerts
-    python -m app.worker all       # alerts, history, then poll
+    python -m app.worker war       # VIINA war events + occupied territory (daily)
+    python -m app.worker all       # alerts, war, history, then poll
 
 Exits non-zero if a job failed, so a scheduled run shows up red.
 """
@@ -11,7 +12,7 @@ import logging
 import sys
 from datetime import datetime, timezone
 
-from . import alerts, config, context, db, events, firms, history, scoring
+from . import alerts, config, context, db, events, firms, history, scoring, war
 
 log = logging.getLogger("osint.worker")
 WAIT_S = 20 * 60  # the command waits this long if another update is running
@@ -59,6 +60,22 @@ def run_history(wait_s: float = 0) -> dict:
         return {"ok": False, "busy": True, "error": str(e)}
 
 
+def update_war(wait_s: float = 0) -> dict:
+    """VIINA war events (daily) and occupied territory (every few days), then re-score fires."""
+    try:
+        with db.job_lock("war", wait_s):
+            r = war.update()
+            events.build()
+        log.info("War data update: %s", r)
+        return r
+    except db.Busy as e:
+        log.info("War data skipped: %s", e)
+        return {"ok": False, "busy": True, "error": str(e)}
+    except Exception as e:
+        log.exception("War data update failed")
+        return {"ok": False, "error": str(e)}
+
+
 def update_alerts(wait_s: float = 0) -> dict:
     try:
         with db.job_lock("alerts", wait_s):
@@ -78,16 +95,18 @@ def update_alerts(wait_s: float = 0) -> dict:
 def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     job = argv[0] if argv else "all"
-    if job not in ("poll", "history", "alerts", "all"):
+    if job not in ("poll", "history", "alerts", "war", "all"):
         print(__doc__)
         return 2
-    if job != "alerts" and not config.FIRMS_MAP_KEY:
+    if job not in ("alerts", "war") and not config.FIRMS_MAP_KEY:
         log.error("FIRMS_MAP_KEY is not set")
         return 1
     db.init()
     results = []
     if job in ("alerts", "all"):
         results.append(update_alerts(WAIT_S))
+    if job in ("war", "all"):
+        results.append(update_war(WAIT_S))
     if job in ("history", "all"):
         results.append(run_history(WAIT_S))
     if job in ("poll", "all"):

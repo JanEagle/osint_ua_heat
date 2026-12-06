@@ -13,7 +13,7 @@ import math
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, context, db
+from . import alerts, context, db, war
 
 EVENT_DAYS = 90          # events are kept for this many days (the chart's maximum range)
 EPS_KM = 1.5
@@ -93,6 +93,7 @@ def build(recent_days: float | None = None) -> list[dict]:
         static = {r["cell"] for r in c.execute("SELECT DISTINCT cell FROM static_sources")}
         cache = {r["key"]: json.loads(r["data"]) for r in c.execute("SELECT key, data FROM context_cache")}
         alert_index = alerts.load(c, (first_dt - timedelta(days=2)).isoformat())
+        war_index = war.load_index(c, (first_dt - timedelta(days=2)).date().isoformat())
         next_id = 1
         if cutoff:
             next_id = (c.execute("SELECT MAX(id) FROM events WHERE end_dt < ?", (cutoff,)).fetchone()[0] or 0) + 1
@@ -147,6 +148,12 @@ def build(recent_days: float | None = None) -> list[dict]:
             score += adj
             reasons += why
 
+        oblast = alert.get("oblast") if alert else alerts.oblast_at(round(lat, 3), round(lon, 3))
+        war_m = war.match(war_index, lat, lon, start, end) if oblast else None  # VIINA: Ukraine only
+        adj, why = war.adjust(war_m)
+        score += adj
+        reasons += why
+
         ev = {
             "latitude": round(lat, 5), "longitude": round(lon, 5),
             "start_dt": start.isoformat(), "end_dt": end.isoformat(),
@@ -157,8 +164,9 @@ def build(recent_days: float | None = None) -> list[dict]:
             "night": int(any(m["daynight"] == "N" for m in ms)),
             "persist_days": len(days), "score": score,
             "reasons": json.dumps(reasons), "context": json.dumps(ctx) if ctx is not None else None,
-            "oblast": alert.get("oblast") if alert else alerts.oblast_at(round(lat, 3), round(lon, 3)),
+            "oblast": oblast,
             "alert": json.dumps(alert) if alert else None,
+            "war": json.dumps(war_m, ensure_ascii=False) if war_m else None,
         }
         events.append(ev)
         membership.append([m["id"] for m in ms])
@@ -167,7 +175,7 @@ def build(recent_days: float | None = None) -> list[dict]:
 
     order = sorted(range(len(events)), key=lambda k: events[k]["start_dt"])
     cols = ("id", "latitude", "longitude", "start_dt", "end_dt", "n_detections", "n_passes", "sensors",
-            "peak_frp", "total_frp", "night", "persist_days", "score", "reasons", "context", "oblast", "alert")
+            "peak_frp", "total_frp", "night", "persist_days", "score", "reasons", "context", "oblast", "alert", "war")
     ev_rows, links = [], []
     for new_id, k in enumerate(order, start=next_id):
         ev = events[k] | {"id": new_id}

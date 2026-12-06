@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Thermal Anomaly Monitor</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/static/style.css?v=7">
+  <link rel="stylesheet" href="/static/style.css?v=8">
 </head>
 <body>
   <aside id="panel">
@@ -68,6 +68,28 @@
         An empty layer for a date can mean cloud, no pass, or not processed yet: try a day earlier.</p>
     </fieldset>
 
+    <fieldset class="imagery">
+      <legend>War events (VIINA, from news reports)</legend>
+      <label class="row"><input id="showWar" type="checkbox"> News-reported war events</label>
+      <label>Show
+        <select id="warKind">
+          <option value="">All military events</option>
+          <option value="strike">Strikes: missiles, drones, shelling</option>
+          <option value="damage">Damage and casualties</option>
+          <option value="ground">Ground fighting</option>
+          <option value="airdef">Air defence</option>
+        </select>
+      </label>
+      <label class="row"><input id="showFront" type="checkbox"> Occupied territory (front line)</label>
+      <p id="warInfo" class="muted"></p>
+      <p class="muted">Ukraine only. A marker is the town named in news reports, not the exact spot, and
+        event types are classified by a machine-learning model: open the reports to check.
+        Data: <a href="https://github.com/zhukovyuri/VIINA" target="_blank" rel="noopener">VIINA 2.0</a>
+        (Zhukov &amp; Ayers, Georgetown University),
+        <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a>.
+        Occupied area: majority of DeepStateMap, ISW, UAControlMap, Wikipedia and VIINA.</p>
+    </fieldset>
+
     <button id="pollBtn">Fetch now from FIRMS</button>
     <div id="status" class="muted">Loading…</div>
 
@@ -76,6 +98,14 @@
       <div><span class="dot" style="background:#f59e0b"></span> 2–3 · unusual</div>
       <div><span class="dot" style="background:#ef4444"></span> 4–5 · notable</div>
       <div><span class="dot" style="background:#a21caf"></span> ≥ 6 · check imagery &amp; reports</div>
+      <div class="legend-war">
+        <div><span class="sq" style="background:#1d4ed8"></span> strike: missile, drone, shelling</div>
+        <div><span class="sq" style="background:#0e7490"></span> damage / casualties</div>
+        <div><span class="sq" style="background:#15803d"></span> ground fighting</div>
+        <div><span class="sq" style="background:#a16207"></span> air defence</div>
+        <div><span class="sq" style="background:#64748b"></span> other military</div>
+        <div><span class="sq" style="background:rgba(185,28,28,.25);border-color:#7f1d1d"></span> occupied territory</div>
+      </div>
     </div>
 
     <p class="muted">Circles are events: detections within 1.5 km and 24 h of each other.
@@ -108,6 +138,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
   <script src="/static/dnb_lut.js?v=1"></script>
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>
