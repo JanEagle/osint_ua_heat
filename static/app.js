@@ -203,6 +203,7 @@ const eventLayer = L.layerGroup().addTo(map);
 const detLayer = L.layerGroup();
 const markers = {};
 const $ = (id) => document.getElementById(id);
+if ($("showDets").checked) detLayer.addTo(map);   // on by default
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function color(s) {
