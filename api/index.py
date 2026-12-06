@@ -1,4 +1,5 @@
-"""Vercel entry point: the whole FastAPI app as one Python function (read-only)."""
+"""Vercel entry point (fallback). Vercel normally detects the FastAPI app itself
+(app/main.py) and routes every path to it; this file exposes the same app."""
 import sys
 from pathlib import Path
 
