@@ -15,6 +15,35 @@ const GIBS = {
   nightir: { id: "VIIRS_NOAA20_DayNightBand_AtSensor_M15", z: 8, ext: "jpg" },
   dnb:     { id: "VIIRS_NOAA20_DayNightBand", z: 7, ext: "png" },
   ntl:     { id: "VIIRS_NOAA20_GapFilled_BRDF_Corrected_DayNightBand_Radiance", z: 8, ext: "png" },
+  // fires and burn scars: shortwave-infrared false colour
+  fc20:    { id: "VIIRS_NOAA20_CorrectedReflectance_BandsM11-I2-I1", z: 9, ext: "jpg",
+             note: "Active fires bright orange/red, fresh burn scars dark brown, vegetation green, " +
+                   "smoke mostly transparent, snow and ice clouds cyan, water clouds white. ~375–750 m, early afternoon." },
+  fc21:    { id: "VIIRS_NOAA21_CorrectedReflectance_BandsM11-I2-I1", z: 9, ext: "jpg",
+             note: "Same as NOAA-20, ~50 min apart: compare both to see changes." },
+  fcaqua:  { id: "MODIS_Aqua_CorrectedReflectance_Bands721", z: 9, ext: "jpg",
+             note: "Bands 7-2-1: fires orange/red, burn scars dark red-brown. 500 m, early afternoon." },
+  fcterra: { id: "MODIS_Terra_CorrectedReflectance_Bands721", z: 9, ext: "jpg",
+             note: "Bands 7-2-1, morning pass (~10:30 local). Often a few days behind." },
+  lstd:    { id: "VIIRS_NOAA20_Land_Surface_Temp_Day", z: 7, ext: "png", legend: "https://gibs.earthdata.nasa.gov/legends/MODIS_Land_Surface_Temp_H.png",
+             note: "Ground temperature, ~1 km, clear sky only (blank under cloud). Big fires and " +
+                   "industrial sites show as warm spots; small fires are averaged away." },
+  lstn:    { id: "VIIRS_NOAA20_Land_Surface_Temp_Night", z: 7, ext: "png", legend: "https://gibs.earthdata.nasa.gov/legends/MODIS_Land_Surface_Temp_H.png",
+             note: "Night ground temperature, ~1 km, clear sky only. Night makes heat sources stand out." },
+  // smoke, gases, moisture: coarse (km to tens of km per pixel)
+  ai20:    { id: "OMPS_NOAA20_NadirMapper_AerosolIndex_380", z: 6, ext: "png", legend: "https://gibs.earthdata.nasa.gov/legends/OMPS_Aerosol_Index_H.png",
+             note: "Smoke and dust (UV-absorbing aerosols), ~17 km. Only large fires make a visible plume. " +
+                   "Works through thin cloud." },
+  ai21:    { id: "OMPS_NOAA21_NadirMapper_AerosolIndex_380", z: 6, ext: "png", legend: "https://gibs.earthdata.nasa.gov/legends/OMPS_Aerosol_Index_H.png",
+             note: "Smoke and dust, NOAA-21 (~50 min after NOAA-20), ~17 km." },
+  aod:     { id: "VIIRS_NOAA20_AOD_Deep_Blue_Land_Ocean", z: 6, ext: "png", legend: "https://gibs.earthdata.nasa.gov/legends/MODIS_VIIRS_AOD_H.png",
+             note: "Amount of haze/smoke in the air, ~6 km, clear sky only. High values downwind of fires." },
+  so2:     { id: "OMPS_NOAA20_SO2_Planetary_Boundary_Layer", z: 6, ext: "png", legend: "https://gibs.earthdata.nasa.gov/legends/OMPS_SO2_Planetary_Boundary_Layer_H.png",
+             note: "Sulphur dioxide near the ground, ~50 km, noisy. Only very large refinery or industrial " +
+                   "fires (or power plants) stand out; single pixels mean little. Usually empty = nothing detectable." },
+  soil:    { id: "SMAP_L4_Analyzed_Surface_Soil_Moisture", z: 6, ext: "png", legend: "https://gibs.earthdata.nasa.gov/legends/SMAP_Analyzed_Soil_Moisture_H.png",
+             note: "Surface soil moisture, ~9 km, model-assisted, ~3 days delay. Context only: dry ground " +
+                   "makes field and grass fires more likely." },
   day:     { id: "VIIRS_NOAA20_Cloud_Top_Height_Day", z: 7, ext: "png" },
   night:   { id: "VIIRS_NOAA20_Cloud_Top_Height_Night", z: 7, ext: "png" },
 };
@@ -38,6 +67,10 @@ function refreshImagery() {
   imgLayer = cloudLayer = null;
   if (!date) return;
   if ($("imgLayer").value) imgLayer = gibsLayer($("imgLayer").value, date, op).addTo(map);
+  const g = GIBS[$("imgLayer").value];
+  $("imgNote").textContent = g?.note ?? "";
+  $("imgLegend").hidden = !g?.legend;
+  if (g?.legend) $("imgLegend").src = g.legend;
   if ($("cloudLayer").value) cloudLayer = gibsLayer($("cloudLayer").value, date, Math.min(1, op + 0.1)).addTo(map);
 }
 
